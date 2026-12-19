@@ -6,7 +6,7 @@ USE WAREHOUSE COMPUTE_WH;
 ALTER WAREHOUSE COMPUTE_WH RESUME IF SUSPENDED;
 USE DATABASE SIX_MARKET_DATA;
 
--- 1. Dynamic Tables current state & recent refresh history (works with DEVOPS)
+-- 1. Dynamic Tables current state & recent refresh history (works with DEVOPS).
 SELECT
   NAME,
   SCHEMA_NAME,
