@@ -1,0 +1,26 @@
+# dbt_project.yml
+# Root configuration file for the SIX Market Data dbt project.
+
+name: 'six_market_data'
+version: '1.0.0'
+config-version: 2
+
+# Matches the profile name in profiles.yml (or Snowflake Workspace dbt config)
+profile: 'six_market_data'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Default model configurations (can be overridden per folder or inside each .sql file)
+models:
+  six_market_data:
+    +materialized: view
+    +schema: analytics

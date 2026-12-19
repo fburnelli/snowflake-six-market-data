@@ -1,0 +1,25 @@
+-- models/marts/mart_etf_sanctions_summary.sql
+-- Executive compliance Data Product (1 row per host ETF).
+-- Materialized as a table with an enforced dbt Data Contract (see _marts.yml).
+-- Explicit casts guarantee deterministic column types matching the contract.
+
+{{
+    config(
+        materialized='table'
+    )
+}}
+
+SELECT
+    HOST_ISIN::VARCHAR AS HOST_ISIN,
+    ANY_VALUE(HOST_CH)::NUMBER(10, 0) AS HOST_CH,
+    ANY_VALUE(HOST_DESCRIPTION)::VARCHAR AS HOST_DESCRIPTION,
+    ANY_VALUE(HOST_ISSUER_SHORTNAME)::VARCHAR AS HOST_ISSUER_SHORTNAME,
+    ANY_VALUE(HOST_DENOMINATION_CURRENCY)::VARCHAR AS HOST_DENOMINATION_CURRENCY,
+    MAX(HOST_PORTFOLIO_DATE)::DATE AS LATEST_PORTFOLIO_DATE,
+    COUNT(*)::NUMBER(18, 0) AS EXPOSED_COMPONENT_ROWS,
+    COUNT(DISTINCT COMPONENT_ISIN)::NUMBER(18, 0) AS DISTINCT_SANCTIONED_ISINS,
+    MAX(LOOK_THROUGH_LEVEL)::NUMBER(10, 0) AS MAX_LOOK_THROUGH_LEVEL,
+    ROUND(SUM(COALESCE(COMPONENT_AGGREGATE_MARKET_VALUE_WEIGHT_IN_HOST, 0)), 6)::FLOAT AS TOTAL_AGGREGATE_WEIGHT_IN_HOST
+FROM {{ ref('fct_etf_lookthrough_exposure') }}
+GROUP BY HOST_ISIN
+ORDER BY TOTAL_AGGREGATE_WEIGHT_IN_HOST DESC

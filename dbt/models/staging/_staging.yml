@@ -1,0 +1,33 @@
+# models/staging/_staging.yml
+# Generic dbt schema tests for the staging layer.
+
+version: 2
+
+models:
+  - name: stg_six__sanctioned_instruments
+    description: "Normalized instrument-level sanctions master view."
+    columns:
+      - name: ISIN
+        description: "International Securities Identification Number."
+        data_tests:
+          - not_null
+
+  - name: stg_six__etf_holdings
+    description: "ETF look-through holdings and component sanction flags."
+    columns:
+      - name: HOST_ISIN
+        description: "ISIN of the host ETF."
+        data_tests:
+          - not_null
+
+      - name: COMPONENT_ISIN
+        description: "ISIN of the underlying component security."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_six__sanctioned_instruments')
+                field: ISIN
+              config:
+                # Sample package only includes a subset of instruments (373 unmatched rows expected)
+                severity: warn

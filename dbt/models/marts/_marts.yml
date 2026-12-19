@@ -1,0 +1,49 @@
+# models/marts/_marts.yml
+# Generic dbt schema tests and Data Contract for the marts layer.
+
+version: 2
+
+models:
+  - name: fct_etf_lookthrough_exposure
+    description: "Enriched ETF look-through exposure materialized as a Snowflake Dynamic Table."
+    columns:
+      - name: HOST_ISIN
+        data_tests:
+          - not_null
+      - name: COMPONENT_ISIN
+        data_tests:
+          - not_null
+
+  - name: mart_etf_sanctions_summary
+    description: "Public Data Product: executive compliance summary (1 row per host ETF)."
+    access: public
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: HOST_ISIN
+        data_type: varchar
+        description: "Primary key of the summary mart (one row per host ETF)."
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+          - not_null
+      - name: HOST_CH
+        data_type: number(10, 0)
+      - name: HOST_DESCRIPTION
+        data_type: varchar
+      - name: HOST_ISSUER_SHORTNAME
+        data_type: varchar
+      - name: HOST_DENOMINATION_CURRENCY
+        data_type: varchar
+      - name: LATEST_PORTFOLIO_DATE
+        data_type: date
+      - name: EXPOSED_COMPONENT_ROWS
+        data_type: number(18, 0)
+      - name: DISTINCT_SANCTIONED_ISINS
+        data_type: number(18, 0)
+      - name: MAX_LOOK_THROUGH_LEVEL
+        data_type: number(10, 0)
+      - name: TOTAL_AGGREGATE_WEIGHT_IN_HOST
+        data_type: float

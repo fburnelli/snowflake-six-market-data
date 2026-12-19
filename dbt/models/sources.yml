@@ -1,0 +1,21 @@
+# models/sources.yml
+# Declares the upstream RAW tables in Snowflake as dbt sources.
+# In SQL models, reference them with {{ source('six_raw', '<table_name>') }}.
+
+version: 2
+
+sources:
+  - name: six_raw
+    description: "Owned RAW snapshot of SIX Sanctioned Securities Monitoring (SSMS) Marketplace data."
+    database: SIX_MARKET_DATA
+    schema: RAW
+    loaded_at_field: PROCESSING_DATE
+
+    tables:
+      - name: ssms_global_ffh_etf_sample
+        identifier: SSMS_GLOBAL_FFH_ETF_SAMPLE
+        description: "ETF look-through holdings with host fund metadata and component sanction flags."
+
+      - name: ssms_global_instr_sample
+        identifier: SSMS_GLOBAL_INSTR_SAMPLE
+        description: "Sanctioned instruments, issuer hierarchy, and jurisdiction sanction flags."
