@@ -1,0 +1,89 @@
+DBT COMMANDS & CONCEPTS PRIMER
+==============================
+
+1. Core Lifecycle Commands
+--------------------------
+dbt debug
+  Checks connection to Snowflake, profiles.yml, dbt_project.yml, and Git/dependencies.
+
+dbt deps
+  Installs packages listed in packages.yml (e.g., dbt_utils, dbt_expectations).
+
+dbt compile
+  Compiles Jinja ({{ source() }}, {{ ref() }}) into raw SQL inside target/compiled/
+  WITHOUT executing anything on Snowflake. Useful for inspecting generated SQL and analyses/.
+
+dbt run
+  Executes models (models/*.sql) and materializes them in Snowflake (view, table,
+  incremental, dynamic_table). Does NOT run tests.
+
+dbt test
+  Executes generic tests (from *.yml) and singular tests (tests/*.sql).
+  0 rows returned = PASS; >0 rows = FAIL.
+
+dbt build
+  The all-in-one production command: runs seeds, snapshots, models, AND tests in DAG order.
+  If an upstream model or test fails, downstream models are skipped (fail-fast).
+
+dbt source freshness
+  Checks loaded_at_field in sources.yml against warn_after / error_after thresholds.
+
+dbt seed
+  Loads small static CSV files from seeds/ into Snowflake tables.
+
+dbt snapshot
+  Runs SCD Type 2 (Slowly Changing Dimensions) tracking from snapshots/*.sql.
+
+dbt docs generate && dbt docs serve
+  Builds interactive documentation and lineage DAG UI from your code and YAML files.
+
+
+2. Graph Selection (--select / -s)
+----------------------------------
+Run a single model:
+  dbt run -s fct_etf_lookthrough_exposure
+
+Run a folder:
+  dbt run -s staging
+  dbt run -s marts
+
+Upstream (+ before name) — model and everything it depends on:
+  dbt run -s +mart_etf_sanctions_summary
+
+Downstream (+ after name) — model and everything that depends on it:
+  dbt run -s stg_six__etf_holdings+
+
+Both directions:
+  dbt build -s +fct_etf_lookthrough_exposure+
+
+Exclude something:
+  dbt build --exclude stg_six__sanctioned_instruments
+
+
+3. High-Value Flags
+-------------------
+--full-refresh        Forces incremental models to drop/recreate from scratch.
+--target prod         Switches target environment defined in profiles.yml.
+--warn-error          Treats warnings (e.g., severity: warn) as hard errors in CI.
+--store-failures      Saves failing test rows into a Snowflake audit table for debugging.
+
+
+4. Which Folder Runs With Which Command?
+----------------------------------------
+models/     -> dbt run / dbt build   (views, tables, incremental, dynamic_table; contracts live in *.yml here)
+tests/      -> dbt test / dbt build  (singular SQL tests)
+analyses/   -> dbt compile ONLY      (ad-hoc/FinOps SQL compiled with ref(), not executed)
+seeds/      -> dbt seed / dbt build  (static CSV lookup tables)
+snapshots/  -> dbt snapshot / dbt build (SCD Type 2 history)
+macros/     -> reusable Jinja functions called inside SQL models
+
+
+5. Running Inside Snowflake (dbt Projects on Snowflake)
+-------------------------------------------------------
+Execute a deployed dbt project:
+  EXECUTE DBT PROJECT my_dbt_project ARGS = 'build --target prod';
+
+Execute directly from a Snowflake Workspace:
+  EXECUTE DBT PROJECT FROM WORKSPACE user$.public."My Workspace"
+    PROJECT_ROOT = 'dbt'
+    ARGS = 'build';

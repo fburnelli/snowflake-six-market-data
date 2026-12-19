@@ -1,0 +1,17 @@
+# profiles.yml
+# Connection profile for dbt Projects on Snowflake (Workspaces).
+# account and user are left blank because Snowflake uses your active session.
+
+six_market_data:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: ""
+      user: ""
+      role: DEVOPS
+      warehouse: COMPUTE_WH
+      database: SIX_MARKET_DATA
+      schema: ANALYTICS
+      threads: 4
+      client_session_keep_alive: false
