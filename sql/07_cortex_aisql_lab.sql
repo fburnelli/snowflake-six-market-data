@@ -7,6 +7,9 @@ USE ROLE DEVOPS;
 USE WAREHOUSE COMPUTE_WH;
 ALTER WAREHOUSE COMPUTE_WH RESUME IF SUSPENDED;
 
+-- 0. Check which LLM models are enabled in your account/region (e.g., eu-central-2)
+SHOW CORTEX BASE MODELS;
+
 -- ============================================================================
 -- PART 1: TEXT & TABLE QUERIES (using SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE)
 -- ============================================================================
@@ -16,7 +19,7 @@ SELECT
   ISIN,
   INSTR_NAME,
   AI_COMPLETE(
-    'snowflake-arctic',
+    'llama3.1-8b',
     CONCAT('Explain in one short sentence why this instrument is sanctioned: ', COALESCE(SANCTIONS_RATIONALE, 'No rationale provided'))
   ) AS rationale_summary
 FROM SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE
