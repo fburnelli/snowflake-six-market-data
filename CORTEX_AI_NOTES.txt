@@ -1,0 +1,118 @@
+SNOWFLAKE CORTEX AI: ADVANCED FEATURES & AD-HOC SQL NOTES
+===========================================================
+Companion to: sql/07_cortex_aisql_lab.sql
+
+>>> 1. CORTEX SENSE (SHARED BUSINESS CONTEXT FOR AGENTS)
+--------------------------------------------------------
+What it is:
+- Preview feature (rolling out through Jan 2027) that builds a shared business
+  knowledge layer (`CORTEX SENSE` object) for Cortex Agents and CoCo.
+- Reads METADATA and usage patterns (NEVER raw data rows) from:
+  Semantic Views + dbt models + Snowflake Query History + Dashboards + Docs.
+
+KEY: Bridges the gap where a Semantic View defines "NRR", while the rule for
+  excluding "pilot customers" only lives inside a dbt model or dashboard filter.
+
+How it works & Governance:
+- Build one `CORTEX SENSE` object per domain (e.g., Sales, Compliance) inside
+  a DB/schema; attach it to multiple Cortex Agents, CoCo skills, or Snowsight
+  `/context-builder`.
+- RBAC preserved: user's normal data permissions still apply when SQL runs.
+- Controls: inspect citations, enable evaluation-gated refresh, or export/edit
+  concepts via Snowflake Business Ontology.
+
+TRAP: Not a replacement for Semantic Views—it complements them by harvesting
+  implicit business rules from dbt, query history, and docs.
+
+
+>>> 2. SNOWFLAKE DECISION (`model => 'snowflake-decision'`, Jev-style)
+--------------------------------------------------------------------
+What it is:
+- Specialized "System One" decision model inside `AI_COMPLETE` returning
+  structured probabilities (0..1) + entropy-based `confidence` instead of free text.
+- 3 typed question modes:
+  1. `choice` (2-255 options): best option + per-option probabilities + confidence.
+  2. `score` (ordered rubric 0..n-1): probability-weighted continuous score.
+  3. `noul` (boolean probability): 0..1 probability that a statement is true.
+
+KEY: Ideal as a deterministic SQL triage/router before `AI_EXTRACT`,
+  `AI_COMPLETE`, or human compliance review (route by confidence threshold).
+
+TRAP: Requires `CORTEX_ENABLED_CROSS_REGION` set to `'AWS_US'`, `'AWS_GLOBAL'`,
+  or `'ANY_REGION'` (`'AWS_EU'` is not enough). Max 64 questions, no streaming.
+
+Ad-hoc SQL:
+```sql
+SELECT
+  ISIN,
+  AI_COMPLETE(
+    model => 'snowflake-decision',
+    prompt => TO_JSON({
+      'state': SANCTIONS_RATIONALE,
+      'questions': {
+        'sanction_driver': {
+          'type': 'choice',
+          'instructions': 'Primary sanction driver?',
+          'criteria': {
+            'direct_listing': 'Named directly on sanctions list',
+            'ownership_50pct': 'Owned >50% by sanctioned parent',
+            'sectoral': 'Restricted industry sector',
+            'other': 'Other / unclear'
+          }
+        },
+        'urgency': {
+          'type': 'score',
+          'instructions': 'Compliance review urgency',
+          'criteria': ['Low', 'Medium', 'High']
+        },
+        'mentions_parent': {
+          'type': 'noul',
+          'instructions': 'Mentions a parent or controlling entity'
+        }
+      }
+    })
+  ) AS decision_json
+FROM SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE
+WHERE SANCTIONS_RATIONALE IS NOT NULL
+LIMIT 5;
+```
+
+
+>>> 3. AI FUNCTION EVALUATION & OPTIMIZATION
+--------------------------------------------
+Lifecycle:
+  CREATE AI FUNCTION (1 AI_COMPLETE call)
+    -> SNOWFLAKE.ML.DATASET (versioned ground truth; plain tables NOT accepted)
+    -> AI_FUNCTION_EVALUATION (exact_match / fuzzy / llm_judge / custom)
+    -> AI_FUNCTION_OPTIMIZATION (GEPA for simple tasks, CoCoEvolve for complex)
+    -> CREATE AI FUNCTION ... FROM EXPERIMENT <exp> RUN ITER_<N>
+
+TRAP: Plain tables/views cannot be passed to Evaluation/Optimization—you MUST
+  wrap them in a versioned `DATASET` (`CREATE DATASET ...; ALTER DATASET ... ADD VERSION 'v1'`).
+
+Ad-hoc SQL (check `sql/07_cortex_aisql_lab.sql` Part 3 for full runnable flow):
+```sql
+SHOW RUNS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
+SHOW RUN METRICS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
+```
+
+
+>>> 4. FINE-TUNING `arctic-extract` (CUSTOM DOCUMENT EXTRACTION)
+----------------------------------------------------------------
+When to use:
+- Base `AI_EXTRACT` struggles on hundreds/thousands of complex, repetitive docs
+  (e.g., fund prospectuses, custom forms) -> fine-tune in pure SQL.
+- Needs >= 20 labeled PDFs in a `DATASET` with columns (`file`, `prompt`, `response`).
+- Native regions only: AWS Oregon, AWS Frankfurt (`eu-central-1`), Azure East US 2.
+
+Ad-hoc SQL:
+```sql
+SELECT SNOWFLAKE.CORTEX.FINETUNE(
+  'CREATE',
+  '@SIX_MARKET_DATA.ANALYTICS.SIX_ARCTIC_EXTRACT_TUNED',
+  'arctic-extract',
+  'snow://dataset/SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_DS/versions/v1',
+  NULL,
+  '{"max_epochs": 3}'
+);
+```
