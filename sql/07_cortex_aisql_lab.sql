@@ -160,3 +160,119 @@ LIMIT 5;
 --     'voyage-multimodal-3',
 --     TO_FILE('@MY_DB.MY_SCHEMA.MY_MEDIA_STAGE', 'chart_snapshot.png')
 --   ) AS multimodal_vectors;
+
+
+
+-- ============================================================================
+-- PART 3: AI_FUNCTION_EVALUATION & AI_FUNCTION_OPTIMIZATION
+-- ============================================================================
+-- Lifecycle:
+--   1) CREATE AI FUNCTION (wraps a single AI_COMPLETE call)
+--   2) CREATE & POPULATE a versioned SNOWFLAKE.ML.DATASET (tables/views are not accepted)
+--   3) AI_FUNCTION_EVALUATION  -> measure quality against ground_truth
+--   4) AI_FUNCTION_OPTIMIZATION -> auto-tune prompt & model (ultra-light budget for FinOps)
+--   5) CREATE AI FUNCTION ... FROM EXPERIMENT -> promote winning candidate
+
+-- Step 1: Create a custom AI Function (1 AI_COMPLETE call so the optimizer can tune it)
+CREATE OR REPLACE AI FUNCTION SIX_MARKET_DATA.ANALYTICS.CLASSIFY_SANCTIONS_SECTOR(rationale VARCHAR)
+RETURNS VARCHAR
+AS $$
+  SELECT AI_COMPLETE(
+    'llama3.1-8b',
+    CONCAT(
+      'Classify the sanctions rationale into exactly ONE label: ',
+      'Military, Energy, Financial, Sovereign, or Other. ',
+      'Return ONLY the single label word, nothing else. Rationale: ',
+      COALESCE(rationale, '')
+    )
+  )::VARCHAR
+$$;
+
+-- Quick sanity test on 5 rows
+SELECT
+  ISIN,
+  SANCTIONS_RATIONALE,
+  SIX_MARKET_DATA.ANALYTICS.CLASSIFY_SANCTIONS_SECTOR(SANCTIONS_RATIONALE) AS predicted_sector
+FROM SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE
+WHERE SANCTIONS_RATIONALE IS NOT NULL
+LIMIT 5;
+
+-- Step 2: Create a versioned Dataset with ground-truth labels
+-- (In production, use 50-200 human-labeled rows; here we bootstrap a tiny labeled sample)
+CREATE DATASET IF NOT EXISTS SIX_MARKET_DATA.ANALYTICS.SANCTIONS_EVAL_DS;
+
+ALTER DATASET SIX_MARKET_DATA.ANALYTICS.SANCTIONS_EVAL_DS ADD VERSION 'v1'
+  FROM (
+    SELECT
+      rationale,
+      expected_sector
+    FROM VALUES
+      ('Entity provides weapons and military hardware to armed forces.', 'Military'),
+      ('State-owned oil and gas extraction company subject to sectoral sanctions.', 'Energy'),
+      ('Major commercial bank restricted from SWIFT and capital markets.', 'Financial'),
+      ('Ministry of Finance sovereign debt issuance restriction.', 'Sovereign'),
+      ('Owned >50% by a sanctioned state defense conglomerate.', 'Military'),
+      ('Refinery and pipeline operator transporting crude oil.', 'Energy'),
+      ('Investment fund controlled by a sanctioned credit institution.', 'Financial'),
+      ('Central bank foreign reserve asset freeze.', 'Sovereign')
+    AS t(rationale, expected_sector)
+  );
+
+-- Step 3: Evaluate baseline AI Function (AI_FUNCTION_EVALUATION)
+CREATE OR REPLACE EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_EVAL
+  TYPE = 'AI_FUNCTION_EVALUATION'
+  FROM SPECIFICATION $$
+    query_text: "SIX_MARKET_DATA.ANALYTICS.CLASSIFY_SANCTIONS_SECTOR(rationale)"
+    metrics:
+      - name: exact_match
+    dataset:
+      name: SIX_MARKET_DATA.ANALYTICS.SANCTIONS_EVAL_DS
+      version: v1
+      ground_truth: expected_sector
+    evaluation:
+      num_eval_runs: 1
+  $$;
+
+EXECUTE EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_EVAL;
+
+-- Check async job status & scores (run after a few seconds)
+SHOW RUNS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_EVAL;
+SHOW RUN METRICS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_EVAL;
+
+-- Step 4: Optimize prompt & model (AI_FUNCTION_OPTIMIZATION)
+-- Uses GEPA + ultra-light budget (4-6 iterations) + cost_first to keep token spend minimal.
+-- Check SHOW CORTEX BASE MODELS; to ensure candidate & reflection models exist in your region.
+CREATE OR REPLACE EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT
+  TYPE = 'AI_FUNCTION_OPTIMIZATION'
+  FROM SPECIFICATION $$
+    function:
+      function_name: "SIX_MARKET_DATA.ANALYTICS.CLASSIFY_SANCTIONS_SECTOR(VARCHAR)"
+    metrics:
+      - name: exact_match
+    dataset:
+      name: SIX_MARKET_DATA.ANALYTICS.SANCTIONS_EVAL_DS
+      version: v1
+      column_mapping:
+        argument_mapping:
+          rationale: rationale
+      ground_truth: expected_sector
+    optimization:
+      models:
+        - llama3.1-8b
+      reflection_model: llama3.3-70b
+      algorithm: gepa
+      strategy: cost_first
+      budget: ultra-light
+  $$;
+
+EXECUTE EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
+
+-- Compare SEED vs ITER_<N> quality and cost
+SHOW RUNS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
+SHOW RUN METRICS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
+
+-- Step 5: Promote the best candidate (replace ITER_1 with the winning run from SHOW RUN METRICS)
+-- CREATE OR REPLACE AI FUNCTION SIX_MARKET_DATA.ANALYTICS.CLASSIFY_SANCTIONS_SECTOR_OPT(rationale VARCHAR)
+--   RETURNS VARCHAR
+--   FROM EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT
+--   RUN ITER_1;
