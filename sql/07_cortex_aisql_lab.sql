@@ -276,3 +276,78 @@ SHOW RUN METRICS IN EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT;
 --   RETURNS VARCHAR
 --   FROM EXPERIMENT SIX_MARKET_DATA.ANALYTICS.SANCTIONS_CLASSIFY_OPT
 --   RUN ITER_1;
+
+
+
+-- ============================================================================
+-- PART 4: CORTEX AI DOCUMENTS PIPELINE (six-greenwich-market-data-study-2026.pdf)
+-- ============================================================================
+-- Prerequisite: upload `six-greenwich-market-data-study-2026.pdf` from Downloads
+-- into SIX_MARKET_DATA.RAW.DOCS_STAGE via Snowsight (+ Files button).
+
+-- Step 1: Create internal stage with Snowflake-managed SSE and Directory Table
+CREATE STAGE IF NOT EXISTS SIX_MARKET_DATA.RAW.DOCS_STAGE
+  ENCRYPTION = (TYPE = 'SNOWFLAKE_SSE')
+  DIRECTORY = (ENABLE = TRUE);
+
+-- Run after uploading the PDF in Snowsight:
+ALTER STAGE SIX_MARKET_DATA.RAW.DOCS_STAGE REFRESH;
+SELECT * FROM DIRECTORY(@SIX_MARKET_DATA.RAW.DOCS_STAGE);
+
+-- Step 2: AI_CLASSIFY — route document type before extraction
+SELECT
+  AI_CLASSIFY(
+    TO_FILE('@SIX_MARKET_DATA.RAW.DOCS_STAGE', 'six-greenwich-market-data-study-2026.pdf'),
+    ['Market Research Study', 'Sanctions Notice', 'Invoice', 'Legal Contract']
+  ) AS doc_classification;
+
+-- Step 3: AI_EXTRACT — extract structured fields + list with confidence scores
+SELECT
+  AI_EXTRACT(
+    file => TO_FILE('@SIX_MARKET_DATA.RAW.DOCS_STAGE', 'six-greenwich-market-data-study-2026.pdf'),
+    responseFormat => {
+      'schema': {
+        'type': 'object',
+        'properties': {
+          'title': {
+            'description': 'What is the main title of the study?',
+            'type': 'string'
+          },
+          'publisher': {
+            'description': 'Which organizations published or sponsored this study?',
+            'type': 'string'
+          },
+          'key_themes': {
+            'description': 'What are the top 3-5 key themes or findings in the study?',
+            'type': 'array'
+          }
+        }
+      }
+    },
+    scores => TRUE
+  ) AS extracted_study_json;
+
+-- Step 4: AI_PARSE_DOCUMENT — parse layout/text (first 2 pages via FL_FILTER_PAGES for FinOps)
+WITH parsed_doc AS (
+  SELECT
+    AI_PARSE_DOCUMENT(
+      FL_FILTER_PAGES(
+        TO_FILE('@SIX_MARKET_DATA.RAW.DOCS_STAGE', 'six-greenwich-market-data-study-2026.pdf'),
+        [{'start': 1, 'end': 2}]
+      ),
+      {'mode': 'LAYOUT', 'page_split': TRUE}
+    ) AS doc_json
+),
+combined_text AS (
+  SELECT
+    LISTAGG(p.value:content::VARCHAR, '\n\n') WITHIN GROUP (ORDER BY p.index) AS pages_text
+  FROM parsed_doc,
+  LATERAL FLATTEN(input => doc_json:pages) AS p
+)
+-- Step 5: Chain text AI functions (AI_SUMMARIZE, AI_TRANSLATE, AI_SENTIMENT)
+SELECT
+  pages_text,
+  AI_SUMMARIZE(pages_text) AS summary_en,
+  AI_TRANSLATE(AI_SUMMARIZE(pages_text), 'en', 'it') AS summary_it,
+  AI_SENTIMENT(pages_text) AS doc_sentiment
+FROM combined_text;
