@@ -5,8 +5,6 @@ Companion to: sql/07_cortex_aisql_lab.sql
 >>> 1. CORTEX SENSE (SHARED BUSINESS CONTEXT FOR AGENTS)
 --------------------------------------------------------
 What it is:
-- Preview feature (rolling out through Jan 2027) that builds a shared business
-  knowledge layer (`CORTEX SENSE` object) for Cortex Agents and CoCo.
 - Reads METADATA and usage patterns (NEVER raw data rows) from:
   Semantic Views + dbt models + Snowflake Query History + Dashboards + Docs.
 
@@ -115,4 +113,68 @@ SELECT SNOWFLAKE.CORTEX.FINETUNE(
   NULL,
   '{"max_epochs": 3}'
 );
+```
+
+
+>>> 5. CORTEX SEARCH (HYBRID RAG & ENTERPRISE SEARCH)
+----------------------------------------------------
+What it is:
+- Fully managed hybrid search engine inside Snowflake:
+  Vector Search (semantic) + Keyword Search (lexical) + Semantic Reranking.
+- Powers RAG chatbots, enterprise search, and Cortex Agents unstructured retrieval.
+- Multi-index support: combine TEXT INDEXES (SKUs/codes), VECTOR INDEXES
+  (descriptions), or user-provided VECTOR columns in one service.
+
+KEY: Built on Dynamic Table incremental refresh mechanics (`TARGET_LAG` +
+  `CHANGE_TRACKING` on base tables). Adding a `PRIMARY KEY` (TEXT columns)
+  re-embeds ONLY changed rows instead of the whole dataset.
+
+Embedding Models & Chunking:
+- Default: `snowflake-arctic-embed-m-v1.5` (768d, 512 tokens, English).
+- Multilingual: `snowflake-arctic-embed-l-v2.0` (1024d, 512 tokens) / `-8k`.
+- Best practice: split long text into <= 512-token chunks via
+  `SPLIT_TEXT_RECURSIVE_CHARACTER` for higher RAG precision.
+
+TRAP (FinOps — 24/7 Serving Cost!): Serving compute is billed per GB/month of
+  uncompressed indexed data WHILE ACTIVE, even with 0 queries! Suspend when idle
+  (`ALTER CORTEX SEARCH SERVICE ... SUSPEND`) or set `AUTO_SUSPEND >= 1800` (30m).
+TRAP (Zurich eu-central-2): Requires Cross-Region Inference enabled.
+TRAP (Limits & Rules): Runs with Owner's Rights; base tables cannot have
+  `DATA_RETENTION_TIME_IN_DAYS = 0`; does NOT support cloning; max 400M rows.
+
+Ad-hoc SQL (SIX Sanctions Hybrid Search Service):
+```sql
+-- 1. Create Cortex Search Service (requires SNOWFLAKE.CORTEX_USER)
+CREATE OR REPLACE CORTEX SEARCH SERVICE SIX_MARKET_DATA.ANALYTICS.SANCTIONS_SEARCH_SVC
+  ON SANCTIONS_RATIONALE
+  ATTRIBUTES SANCTIONED, INSTRUMENT_TYPE
+  WAREHOUSE = COMPUTE_WH
+  TARGET_LAG = '1 day'
+  EMBEDDING_MODEL = 'snowflake-arctic-embed-l-v2.0'
+AS (
+  SELECT
+    ISIN,
+    INSTR_NAME,
+    INSTRUMENT_TYPE,
+    SANCTIONED,
+    SANCTIONS_RATIONALE
+  FROM SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE
+  WHERE SANCTIONS_RATIONALE IS NOT NULL
+);
+
+-- 2. Preview hybrid search in SQL
+SELECT PARSE_JSON(
+  SNOWFLAKE.CORTEX.SEARCH_PREVIEW(
+    'SIX_MARKET_DATA.ANALYTICS.SANCTIONS_SEARCH_SVC',
+    '{
+      "query": "majority owned by sanctioned parent bank",
+      "columns": ["ISIN", "INSTR_NAME", "SANCTIONS_RATIONALE"],
+      "filter": {"@eq": {"SANCTIONED": "Y"}},
+      "limit": 3
+    }'
+  )
+)['results'] AS search_results;
+
+-- 3. FinOps safeguard: suspend indexing & serving after testing
+ALTER CORTEX SEARCH SERVICE SIX_MARKET_DATA.ANALYTICS.SANCTIONS_SEARCH_SVC SUSPEND;
 ```

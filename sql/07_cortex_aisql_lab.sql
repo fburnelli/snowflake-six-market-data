@@ -351,3 +351,101 @@ SELECT
   AI_TRANSLATE(AI_SUMMARIZE(pages_text), 'en', 'it') AS summary_it,
   AI_SENTIMENT(pages_text) AS doc_sentiment
 FROM combined_text;
+
+
+
+-- ============================================================================
+-- PART 5: SNOWFLAKE DECISION (model => 'snowflake-decision', Jev-style)
+-- ============================================================================
+-- Returns structured probabilities & calibrated confidence (choice, score, noul).
+-- Prerequisite: CORTEX_ENABLED_CROSS_REGION must be 'AWS_US', 'AWS_GLOBAL', or 'ANY_REGION'
+-- (e.g., ALTER ACCOUNT SET CORTEX_ENABLED_CROSS_REGION = 'ANY_REGION';).
+
+SELECT
+  ISIN,
+  INSTR_NAME,
+  SANCTIONS_RATIONALE,
+  AI_COMPLETE(
+    model => 'snowflake-decision',
+    prompt => TO_JSON({
+      'state': SANCTIONS_RATIONALE,
+      'questions': {
+        'sanction_driver': {
+          'type': 'choice',
+          'instructions': 'What is the primary driver of the sanction?',
+          'criteria': {
+            'direct_listing': 'Entity is directly named on a sanctions list',
+            'ownership_50pct': 'Sanctioned via >50% ownership/control by a sanctioned parent',
+            'sectoral': 'Restricted due to industry sector (e.g., defense, energy, finance)',
+            'other': 'Unclear or another reason'
+          }
+        },
+        'review_urgency': {
+          'type': 'score',
+          'instructions': 'Compliance review urgency',
+          'criteria': ['Low', 'Medium', 'High']
+        },
+        'mentions_parent': {
+          'type': 'noul',
+          'instructions': 'Text explicitly mentions a parent company or controlling entity'
+        }
+      }
+    })
+  ) AS decision_json
+FROM SIX_MARKET_DATA.RAW.SSMS_GLOBAL_INSTR_SAMPLE
+WHERE SANCTIONS_RATIONALE IS NOT NULL
+LIMIT 5;
+
+
+
+-- ============================================================================
+-- PART 6: FINE-TUNING arctic-extract (CUSTOM DOCUMENT EXTRACTION MODEL)
+-- ============================================================================
+-- Reference template (commented out to avoid accidental training spend).
+-- Requirements: >= 20 labeled PDFs recommended; available natively in
+-- AWS Oregon (us-west-2), AWS Frankfurt (eu-central-1), or Azure East US 2.
+
+-- 1. Table holding (FILE, Prompt JSON, Expected Response JSON)
+-- CREATE OR REPLACE TABLE SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_RAW (
+--   f FILE,
+--   p VARCHAR,
+--   r VARCHAR
+-- );
+--
+-- INSERT INTO SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_RAW (f, p, r)
+-- SELECT
+--   TO_FILE('@SIX_MARKET_DATA.RAW.DOCS_STAGE', 'six-greenwich-market-data-study-2026.pdf'),
+--   '{"title": "What is the main title?", "year": "What year was the study published?"}',
+--   '{"title": "SIX Greenwich Market Data Study", "year": "2026"}';
+
+-- 2. Build a versioned SNOWFLAKE.ML.DATASET with (file, prompt, response)
+-- CREATE OR REPLACE DATASET SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_DS;
+--
+-- ALTER DATASET SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_DS ADD VERSION 'v1'
+--   FROM (
+--     SELECT
+--       FL_GET_STAGE(f) || '/' || FL_GET_RELATIVE_PATH(f) AS "file",
+--       p AS "prompt",
+--       r AS "response"
+--     FROM SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_RAW
+--   );
+
+-- 3. Launch fine-tuning job (optional max_epochs: 2..10)
+-- SELECT SNOWFLAKE.CORTEX.FINETUNE(
+--   'CREATE',
+--   '@SIX_MARKET_DATA.ANALYTICS.SIX_ARCTIC_EXTRACT_TUNED',
+--   'arctic-extract',
+--   'snow://dataset/SIX_MARKET_DATA.ANALYTICS.ARCTIC_EXTRACT_TRAIN_DS/versions/v1',
+--   NULL,
+--   '{"max_epochs": 3}'
+-- );
+
+-- 4. Monitor job status (pass job ID returned above)
+-- SELECT SNOWFLAKE.CORTEX.FINETUNE('DESCRIBE', '<job_id>');
+
+-- 5. Run inference with the fine-tuned model
+-- SELECT AI_EXTRACT(
+--   model => 'SIX_MARKET_DATA.ANALYTICS.SIX_ARCTIC_EXTRACT_TUNED',
+--   file => TO_FILE('@SIX_MARKET_DATA.RAW.DOCS_STAGE', 'new_study.pdf'),
+--   scores => TRUE
+-- );
