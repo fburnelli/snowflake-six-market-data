@@ -1,0 +1,146 @@
+================================================================================
+SNOWFLAKE SEMANTIC LAYER, ONTOLOGY & KNOWLEDGE MANAGEMENT (KB)
+================================================================================
+
+>>> 1. SEMANTIC VIEWS (GOVERNED BUSINESS VOCABULARY)
+--------------------------------------------------------------------------------
+KEY: A Semantic View is a schema-level Snowflake object (metadata, not copied data)
+     that maps physical tables/columns into governed business concepts.
+
+- Why it exists:
+  - Bridges physical column names (e.g., `amt_ttl_pre_dsc`) to business terms.
+  - Enforces a single authoritative KPI formula (e.g., Net Revenue) across BI,
+    SQL, and AI agents so LLM/BI tools do not invent wrong JOINs or aggregations.
+
+- Core Building Blocks (4 elements inside Logical Tables):
+  1. Logical Tables & Relationships:
+     - Map physical tables/views (`TABLES`) with `PRIMARY KEY`s.
+     - Define explicit join paths (`RELATIONSHIPS`: `fk_table (col) REFERENCES pk_table`).
+  2. Facts:
+     - Granular, row-level numeric attributes/expressions (e.g., `component_weight`,
+       `quantity * price`).
+     - Helper building blocks used to construct Metrics/Dimensions; not queried
+       directly as standalone KPIs.
+  3. Metrics:
+     - Aggregated business KPIs (`SUM`, `AVG`, `COUNT`, ratios) built on top of
+       facts/columns (e.g., `TOTAL_AGGREGATE_WEIGHT`, `DISTINCT_SANCTIONED_ISINS`).
+  4. Dimensions (& Time Dimensions):
+     - Categorical/date attributes for filtering and grouping ("who, what, where,
+       when" — e.g., `HOST_ISSUER`, `CONFIDENCE_LEVEL`, `PORTFOLIO_DATE`).
+     - Support `SYNONYMS` and `COMMENT`s to improve Text-to-SQL accuracy.
+
+- Authoring & Deployment Interfaces:
+  - Pure SQL DDL: `CREATE OR REPLACE SEMANTIC VIEW ...`
+  - YAML Spec: `CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_YAML('DB.SCHEMA', $$...$$)`
+    (export back via `SELECT SYSTEM$READ_YAML_FROM_SEMANTIC_VIEW(...)`).
+  - Snowsight UI: Semantic Studio (with CoCo) & Semantic View Autopilot
+    (can also ingest YAML, Tableau, or Power BI models).
+
+- Querying & Sharing:
+  - Direct SQL: `SELECT ... FROM SEMANTIC_VIEW(<view_name> DIMENSIONS ... METRICS ...)`
+  - AI Tools: Attach to Cortex Agents or Cortex Analyst REST API.
+  - Collaboration: Shareable via Private, Organizational, or Marketplace listings.
+
+
+>>> 2. CORTEX SENSE (UNIFIED BUSINESS CONTEXT LAYER — PREVIEW)
+--------------------------------------------------------------------------------
+KEY: Cortex Sense builds a shared business knowledge object (`CORTEX SENSE`) by
+     learning from BOTH Semantic Views AND scattered enterprise sources.
+     (Open Preview; rollout completing by Jan 15, 2027.)
+
+- What problem it solves beyond Semantic Views:
+  - Semantic Views only know what you manually curate inside them.
+  - Real business rules often live elsewhere: e.g., Semantic View defines NRR,
+    but "how to exclude pilot customers" lives only in a dbt model or dashboard filter.
+  - Cortex Sense unifies: Semantic Views + Snowflake Query History + dbt models +
+    Dashboards + Business Documentation.
+
+- Security & Execution Model:
+  - Ingests ONLY metadata and usage patterns — NEVER ingests data rows.
+  - Does not change standard SQL queries or dashboards.
+  - When an agent generates SQL, the querying user's RBAC permissions still apply.
+
+- Governance, Control & Lifecycle:
+  - Citations & Verification: Ask test questions, inspect citations, and correct
+    misunderstandings.
+  - Snowflake Business Ontology:
+    - Governed native metadata graph in Snowflake Horizon (NOT Neo4j/Cypher, NOT flat CSV).
+    - Inbox/Approval workflow: Cortex Sense pushes inferred draft concepts and
+      typed relationships (e.g., `DERIVES`, `APPLIES_TO`); stewards inspect,
+      edit, and explicitly approve them before agents rely on them.
+    - Open interchange formats: Supports export/import via RDF (W3C standard)
+      and Apache Ossie (incubating) to avoid vendor lock-in.
+  - Evaluation-Gated Refresh:
+    - Quality gate before publishing updates when underlying sources change:
+      rebuild -> run evaluation suite -> review scores -> manually publish.
+
+- How Consumers Connect to Cortex Sense:
+  - Cortex Agents: Attach the `CORTEX SENSE` object directly as a context tool
+    (one shared context object can serve many agents).
+  - Snowflake CoCo (CLI / Desktop): Generate a serving skill from the object.
+  - Snowsight: Query via `/context-builder`.
+  - External Clients (Cursor, Claude Desktop, custom apps): Expose Snowflake AI
+    tools via the Snowflake-managed MCP Server.
+
+
+>>> 3. MENTAL MODEL: WHICH ONE TO USE?
+--------------------------------------------------------------------------------
+- Semantic View  = Structured KPI & JOIN dictionary (SQL/YAML) -> BI, SQL, Analyst.
+- Cortex Search  = Hybrid vector + keyword RAG over unstructured text -> Docs/Text.
+- Cortex Sense   = Institutional memory fusing Semantic Views + dbt + Query
+                   History + Dashboards + Docs -> CoCo & Cortex Agents.
+TRAP: Semantic Views govern deterministic SQL metrics; Cortex Sense does NOT
+      replace RBAC or query data rows — it only enriches metadata context.
+
+
+>>> 4. TOPOLOGY: FROM DATA TO KNOWLEDGE MANAGEMENT (TOOL-AGNOSTIC)
+--------------------------------------------------------------------------------
+KEY: "4. BRAIN (All Knowledge) -> 3. GRAPH (Concepts) -> 2. MATH (KPIs) -> 1. DATA"
+
+  [4. KNOWLEDGE MANAGEMENT (KM)]  <-- Structured + Unstructured + Operational
+      Everything the org knows: KPIs + Docs/PDFs/Wiki + Query History/Tribal rules.
+      (Snowflake: Cortex Sense + Cortex Search)
+            |
+            v
+  [3. ONTOLOGY]                   <-- Concept Graph ("What connects to What")
+      Business entities & relationships independent of SQL formulas.
+      (Snowflake: Snowflake Business Ontology)
+            |
+            v
+  [2. SEMANTIC LAYER]             <-- Deterministic KPIs, Dimensions & Joins
+      Exact, unambiguous math & join paths + dbt MetricFlow/YAML definitions.
+      (Snowflake: Semantic View via SQL/YAML)
+            |
+            v
+  [1. DATA & PIPELINES]           <-- Raw/Curated Tables, Docs & SQL Transforms
+      Physical tables, Stage files, Dynamic Tables & dbt SQL models (silver/gold).
+      (Snowflake: Tables, Dynamic Tables, dbt-on-Snowflake, Stages)
+
+
+>>> 5. RUNTIME AGENT LOOP & HOW MCP FITS IN (SIX SANCTIONS)
+--------------------------------------------------------------------------------
+KEY: Ontology/Sense is the "instruction manual" BEFORE querying; Semantic View
+     (numbers) and Cortex Search (text) are the tools that fetch actual data;
+     MCP is just the "USB-C cable" exposing those tools to external agents.
+
+- Runtime 4-Step Loop (e.g., "Active ETF exposure to high-confidence sanctioned groups"):
+  1. Disambiguate (Context Tool -> Cortex Sense + Approved Business Ontology):
+     - Agent looks up business terms (metadata only, zero data rows read):
+       * "effective exposure" -> `total_aggregate_weight` in `SV_SANCTIONS_COMPLIANCE`
+       * "active / exclude pilot" -> `HOST_ACTIVE_FLAG = 'Y'`, `STATUS <> 'PILOT'`
+  2. Retrieve Data (Call the right data tool):
+     - Numbers/KPIs/Aggregations -> Cortex Analyst on Semantic View (`SV_SANCTIONS_COMPLIANCE`)
+     - Unstructured Text / Rationale / PDFs -> Cortex Search (`SANCTIONS_SEARCH_SVC`)
+  3. Execute under User RBAC:
+     - Generated SQL runs with the querying user's Snowflake role/permissions.
+  4. Synthesize Grounded Answer:
+     - Combines deterministic SQL results + RAG citations.
+
+- Where MCP Fits:
+  - Internal Snowflake Cortex Agent: Attaches Semantic View, Cortex Search, and
+    Cortex Sense natively (no MCP needed).
+  - External Agent (Cursor, Claude Desktop, LangGraph, custom Python app):
+    Connects via Snowflake-managed MCP Server (or custom MCP behind API Gateway)
+    which exposes those exact Snowflake tools over the MCP protocol.
+
+

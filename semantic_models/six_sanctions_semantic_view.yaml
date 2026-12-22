@@ -1,0 +1,172 @@
+# six_sanctions_semantic_view.yaml
+# Snowflake Semantic View YAML Specification for SIX Sanctions & ETF Look-Through Compliance.
+#
+# Deploy from SnowSQL / Snowsight Worksheet via:
+#   CALL SYSTEM$CREATE_SEMANTIC_VIEW_FROM_YAML(
+#     'SIX_MARKET_DATA.ANALYTICS',
+#     $$ <paste contents of this file> $$
+#   );
+
+name: sv_sanctions_compliance
+description: >
+  Governed semantic model for SIX Sanctions Master Data and ETF Look-Through
+  Exposure compliance analytics, suitable for BI, Cortex Analyst, and Cortex Agents.
+synonyms:
+  - six sanctions model
+  - etf lookthrough compliance
+
+tables:
+  - name: instruments
+    description: Master table of sanctioned financial instruments and issuer rationale.
+    base_table:
+      database: SIX_MARKET_DATA
+      schema: ANALYTICS
+      table: DT_SANCTIONED_INSTRUMENTS
+    primary_key:
+      columns:
+        - ISIN
+    dimensions:
+      - name: isin
+        synonyms:
+          - instrument_isin
+          - security_id
+        description: ISIN identifier of the sanctioned instrument.
+        expr: ISIN
+        data_type: VARCHAR
+      - name: instrument_name
+        synonyms:
+          - security_name
+          - bond_name
+          - equity_name
+        description: Name of the sanctioned financial instrument.
+        expr: INSTR_NAME
+        data_type: VARCHAR
+      - name: instrument_type
+        description: Asset or instrument type (e.g., Equity, Bond).
+        expr: INSTRUMENT_TYPE
+        data_type: VARCHAR
+      - name: direct_issuer
+        synonyms:
+          - issuer
+          - issuer_name
+        description: Direct legal issuer of the instrument.
+        expr: NAME_DIRECT_ISSUER
+        data_type: VARCHAR
+      - name: sanctioned_parent
+        synonyms:
+          - parent_entity
+          - sanctioned_group
+        description: Ultimate sanctioned parent entity.
+        expr: SANCTIONED_PARENT_ENTITY
+        data_type: VARCHAR
+      - name: confidence_level
+        description: Sanctions attribution confidence level.
+        expr: CONFIDENCE_LEVEL
+        data_type: VARCHAR
+
+  - name: exposures
+    description: ETF and fund look-through holdings exposed to sanctioned components.
+    base_table:
+      database: SIX_MARKET_DATA
+      schema: ANALYTICS
+      table: DT_ETF_LOOKTHROUGH_EXPOSURE
+    primary_key:
+      columns:
+        - HOST_ISIN
+        - COMPONENT_ISIN
+        - LOOK_THROUGH_LEVEL
+    time_dimensions:
+      - name: portfolio_date
+        description: Portfolio holdings snapshot date.
+        expr: HOST_PORTFOLIO_DATE
+        data_type: DATE
+    dimensions:
+      - name: host_isin
+        synonyms:
+          - etf_isin
+          - fund_isin
+        description: ISIN of the host ETF or fund.
+        expr: HOST_ISIN
+        data_type: VARCHAR
+      - name: host_description
+        synonyms:
+          - etf_name
+          - fund_name
+        description: Description or name of the host ETF or fund.
+        expr: HOST_DESCRIPTION
+        data_type: VARCHAR
+      - name: host_issuer
+        synonyms:
+          - etf_provider
+          - asset_manager
+        description: Short name of the host ETF issuer.
+        expr: HOST_ISSUER_SHORTNAME
+        data_type: VARCHAR
+      - name: host_currency
+        description: Denomination currency of the host ETF.
+        expr: HOST_DENOMINATION_CURRENCY
+        data_type: VARCHAR
+      - name: look_through_level
+        description: Look-through nesting depth (1 = direct, 2/3 = indirect via sub-funds).
+        expr: LOOK_THROUGH_LEVEL
+        data_type: NUMBER
+      - name: component_sanctioned
+        description: Flag indicating whether the component is sanctioned.
+        expr: COMPONENT_SANCTIONED
+        data_type: VARCHAR
+      - name: eu_sanctioned
+        description: EU sanctions regime flag.
+        expr: COMPONENT_EU
+        data_type: VARCHAR
+      - name: us_sdn_sanctioned
+        description: US OFAC SDN sanctions regime flag.
+        expr: COMPONENT_US_SDN
+        data_type: VARCHAR
+      - name: uk_sanctioned
+        description: UK sanctions regime flag.
+        expr: COMPONENT_UK
+        data_type: VARCHAR
+      - name: ch_sanctioned
+        description: Swiss SECO sanctions regime flag.
+        expr: COMPONENT_CH
+        data_type: VARCHAR
+    facts:
+      - name: component_weight
+        description: Direct weight of the component within its immediate fund level.
+        expr: COMPONENT_WEIGHT
+        data_type: NUMBER
+      - name: aggregate_weight_in_host
+        description: Aggregate look-through market value weight of the sanctioned component inside the host ETF.
+        expr: COMPONENT_AGGREGATE_MARKET_VALUE_WEIGHT_IN_HOST
+        data_type: NUMBER
+
+relationships:
+  - name: exposures_to_instruments
+    left_table: exposures
+    left_columns:
+      - COMPONENT_ISIN
+    right_table: instruments
+    right_columns:
+      - ISIN
+    join_type: left_outer
+
+metrics:
+  - name: total_aggregate_weight
+    synonyms:
+      - total_exposure_weight
+      - etf_sanction_exposure
+    description: Total look-through weight exposed to sanctioned components in the host ETF.
+    expr: SUM(COALESCE(exposures.aggregate_weight_in_host, 0))
+    data_type: NUMBER
+  - name: exposed_holdings_count
+    description: Number of exposed component holding rows.
+    expr: COUNT(exposures.COMPONENT_ISIN)
+    data_type: NUMBER
+  - name: distinct_sanctioned_isins
+    description: Count of distinct sanctioned component ISINs.
+    expr: COUNT(DISTINCT exposures.COMPONENT_ISIN)
+    data_type: NUMBER
+  - name: sanctioned_instrument_count
+    description: Count of distinct sanctioned instruments.
+    expr: COUNT(DISTINCT instruments.ISIN)
+    data_type: NUMBER
