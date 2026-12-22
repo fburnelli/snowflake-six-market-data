@@ -144,3 +144,29 @@ KEY: Ontology/Sense is the "instruction manual" BEFORE querying; Semantic View
     which exposes those exact Snowflake tools over the MCP protocol.
 
 
+>>> 6. HOW TO QUERY A SEMANTIC VIEW (SQL & AGENT DISCOVERY)
+--------------------------------------------------------------------------------
+KEY: Never guess dimension/metric names blindly! Either let Cortex Analyst
+     translate the prompt, OR read the Semantic View "menu" first.
+
+- How `SELECT * FROM SEMANTIC_VIEW(...)` Works:
+  - `*` returns ONLY the requested `DIMENSIONS` and `METRICS` (not all raw columns).
+  - Snowflake compiles the physical `JOIN`s, `SUM`/`COUNT`, and `GROUP BY` under
+    the hood automatically.
+  - Distinct dimension list: omit `METRICS` and pass only `DIMENSIONS`.
+  - Filtering: put `WHERE` outside on output columns, or inside `SEMANTIC_VIEW(...)`
+    to filter on dimensions not included in output.
+
+- Two Ways an Agent Uses a Semantic View:
+  - Mode A — Cortex Analyst / Cortex Agent (Text-to-SQL):
+    * Pass natural-language prompt + Semantic View name (or YAML).
+    * Cortex Analyst reads the semantic model itself and generates valid SQL.
+  - Mode B — Custom / External Agent writing direct SQL (`FROM SEMANTIC_VIEW(...)`):
+    * Step 1 (Discovery — "Read the Menu"): run `DESCRIBE SEMANTIC VIEW <name>`,
+      `SHOW SEMANTIC DIMENSIONS`, `SHOW SEMANTIC METRICS`, or
+      `SELECT SYSTEM$READ_YAML_FROM_SEMANTIC_VIEW(...)`.
+    * Step 2 (Query): compose `SELECT * FROM SEMANTIC_VIEW(...)` using exact
+      discovered names.
+
+
+
